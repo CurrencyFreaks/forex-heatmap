@@ -2,224 +2,177 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Forex Heatmap Guide: Build a Clear Market View</title>
-    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <title>Forex Heatmap: CurrencyFreaks & D3.js</title>
+    <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
     <style>
-        :root {
-            --bg: #121212;
-            --card: #1e1e1e;
-            --primary: #388e3c;
-            --accent: #1976d2;
-            --text: #e0e0e0;
-        }
-        body { font-family: 'Inter', sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; }
-        .container { background: var(--card); padding: 30px; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); max-width: 900px; width: 100%; }
-        header { text-align: center; margin-bottom: 30px; border-bottom: 1px solid #333; padding-bottom: 20px; }
-        .controls { display: flex; justify-content: center; gap: 15px; margin-bottom: 30px; flex-wrap: wrap; }
-        select, button { padding: 12px 20px; border-radius: 6px; border: 1px solid #333; background: #252525; color: white; font-size: 14px; transition: 0.3s; }
-        button { cursor: pointer; border: none; font-weight: 600; }
-        .btn-update { background: var(--primary); }
-        .btn-csv { background: var(--accent); margin-top: 15px; }
-        button:hover { opacity: 0.9; transform: translateY(-1px); }
-        #heatmap { width: 100%; display: flex; justify-content: center; overflow-x: auto; padding: 10px 0; }
-        .report-card { margin-top: 30px; padding: 20px; background: #252525; border-left: 5px solid var(--primary); border-radius: 8px; }
-        .tooltip { position: absolute; background: rgba(0,0,0,0.95); color: #fff; padding: 10px; border-radius: 4px; font-size: 13px; pointer-events: none; opacity: 0; border: 1px solid #444; box-shadow: 0 4px 10px rgba(0,0,0,0.3); z-index: 100; }
-        rect { cursor: crosshair; transition: fill 0.2s; }
+        body { font-family: 'Inter', sans-serif; background: #121212; color: #e0e0e0; margin: 20px; }
+        .card { background: #1e1e1e; padding: 25px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.5); max-width: 900px; margin: auto; }
+        header { text-align: center; margin-bottom: 20px; }
+        .controls { display: flex; justify-content: center; gap: 10px; margin-bottom: 25px; }
+        select, button { padding: 10px; border-radius: 5px; border: 1px solid #333; background: #252525; color: white; }
+        button { background: #388e3c; cursor: pointer; border: none; font-weight: bold; }
+        #heatmap { display: flex; justify-content: center; }
+        .report-box { margin-top: 25px; padding: 15px; background: #252525; border-left: 4px solid #388e3c; border-radius: 4px; }
+        .tooltip { position: absolute; background: rgba(0,0,0,0.9); padding: 8px; border-radius: 4px; font-size: 12px; pointer-events: none; opacity: 0; border: 1px solid #444; }
         rect:hover { stroke: #fff; stroke-width: 2px; }
     </style>
 </head>
 <body>
 
-<div class="container">
+<div class="card">
     <header>
-        <h1>Forex Heatmap Explorer</h1>
-        <p>Step-by-step Market Strength Visualization</p>
+        <h1>Forex Market Heatmap</h1>
+        <p>24-Hour Currency Strength</p>
     </header>
 
     <div class="controls">
-        <label for="baseCurrency" style="line-height: 45px;">Base Currency:</label>
         <select id="baseCurrency"></select>
-        <button class="btn-update" onclick="updateHeatmap()">Update Market View</button>
+        <button onclick="updateHeatmap()">Refresh Heatmap</button>
+        <button onclick="exportCSV(lastBase, lastFluctuations)">Export CSV</button>
     </div>
 
     <div id="heatmap"></div>
     <div id="tooltip" class="tooltip"></div>
 
-    <div class="report-card" id="report">
-        <h3>Market Insights & Analysis</h3>
-        <p id="reportContent">Initializing data structure...</p>
-        <div id="action-area"></div>
+    <div class="report-box" id="report">
+        <strong>Market Insights:</strong>
+        <p id="reportContent">Select a base currency to analyze relative strength.</p>
     </div>
 </div>
 
 <script>
-    // Constants & Configuration
-    const API_KEY = 'add-your-api-key';
-    const focusSymbols = ["USD", "EUR", "GBP", "JPY", "CAD", "AUD", "CHF", "CNY", "INR", "PKR", "NZD", "SGD"];
-    let currentHeatmapData = [];
+  const CURRENCIES = ['USD', 'EUR', 'GBP', 'JPY', 'CHF', 'CAD', 'AUD', 'NZD'];
+  const API_KEY = 'YOUR_API_KEY'; // Replace with your CurrencyFreaks API key
 
-    // Step 1 & 3: Find Endpoint & Handle Symbols
-    async function initApp() {
-        try {
-            const res = await fetch('https://api.currencyfreaks.com/v2.0/currency-symbols');
-            const data = await res.json();
-            const select = document.getElementById('baseCurrency');
-            
-            focusSymbols.forEach(s => {
-                const opt = document.createElement('option');
-                opt.value = s;
-                opt.textContent = `${s} - ${data.currencySymbols[s] || 'Currency'}`;
-                select.appendChild(opt);
-            });
-            
-            // Default selection
-            select.value = "USD";
-            updateHeatmap();
-        } catch (e) {
-            document.getElementById('reportContent').innerText = "Initial symbol fetch failed.";
-        }
+  let lastBase = null;
+  let lastFluctuations = null;
+
+  function isoDate(daysAgo = 0) {
+    const d = new Date();
+    d.setDate(d.getDate() - daysAgo);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function populateBaseSelector() {
+    const select = document.getElementById('baseCurrency');
+    CURRENCIES.forEach((code) => {
+      const opt = document.createElement('option');
+      opt.value = code;
+      opt.textContent = code;
+      select.appendChild(opt);
+    });
+    select.value = 'USD';
+  }
+
+  async function fetchFluctuation(base) {
+    const symbols = CURRENCIES.filter((c) => c !== base).join(',');
+    const url =
+      `https://api.currencyfreaks.com/v2.0/fluctuation?apikey=${API_KEY}` +
+      `&startDate=${isoDate(1)}&endDate=${isoDate(0)}&base=${base}&symbols=${symbols}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`API error: ${res.status}`);
+    const data = await res.json();
+    return data.rateFluctuations;
+  }
+
+  // How much a currency gained (+) or lost (-) against the base, in percent.
+  // percentChange in the response has no sign, so compare the two rates instead.
+  // Fewer units per base at the end means the currency got stronger.
+  function strengthChange({ startRate, endRate }) {
+    return (Number(startRate) / Number(endRate) - 1) * 100;
+  }
+
+  function renderHeatmap(base, fluctuations) {
+    const container = d3.select('#heatmap');
+    container.selectAll('*').remove();
+
+    const cellData = Object.entries(fluctuations).map(([code, v]) => ({
+      code,
+      percentChange: strengthChange(v),
+    }));
+
+    const cellSize = 90;
+    const svg = container.append('svg')
+      .attr('width', cellSize * cellData.length)
+      .attr('height', cellSize);
+
+    const color = d3.scaleLinear()
+      .domain([-2, 0, 2])
+      .range(['#c62828', '#333', '#2e7d32'])
+      .clamp(true);
+
+    svg.selectAll('rect')
+      .data(cellData)
+      .join('rect')
+      .attr('x', (d, i) => i * cellSize)
+      .attr('width', cellSize - 4)
+      .attr('height', cellSize)
+      .attr('fill', (d) => color(d.percentChange));
+
+    svg.selectAll('text')
+      .data(cellData)
+      .join('text')
+      .attr('x', (d, i) => i * cellSize + (cellSize - 4) / 2)
+      .attr('y', cellSize / 2)
+      .attr('text-anchor', 'middle')
+      .attr('dominant-baseline', 'middle')
+      .attr('fill', '#fff')
+      .attr('font-weight', 'bold')
+      .attr('pointer-events', 'none') // let hover and click reach the cell
+      .text((d) => d.code);
+
+    attachInteractivity(base);
+  }
+
+  function attachInteractivity(base) {
+    const tooltip = d3.select('#tooltip');
+
+    d3.select('#heatmap').selectAll('rect')
+      .on('mousemove', (event, d) => {
+        tooltip
+          .style('opacity', 1)
+          .style('left', `${event.pageX + 12}px`)
+          .style('top', `${event.pageY - 20}px`)
+          .html(`<strong>${d.code} against ${base}</strong><br>${d.percentChange.toFixed(2)}%`);
+      })
+      .on('mouseleave', () => tooltip.style('opacity', 0))
+      .on('click', (event, d) => {
+        const direction = d.percentChange >= 0 ? 'stronger' : 'weaker';
+        document.getElementById('reportContent').textContent =
+          `${d.code} is ${Math.abs(d.percentChange).toFixed(2)}% ${direction} against ${base} over the last 24 hours.`;
+      });
+  }
+
+  function exportCSV(base, fluctuations) {
+    if (!fluctuations) return;
+    const rows = [['Currency', 'Base', 'PercentChange']];
+    Object.entries(fluctuations).forEach(([code, v]) => rows.push([code, base, strengthChange(v).toFixed(4)]));
+    const blob = new Blob([rows.map((r) => r.join(',')).join('\n')], { type: 'text/csv' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `heatmap-${base}-${isoDate()}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  async function updateHeatmap() {
+    const base = document.getElementById('baseCurrency').value;
+    document.getElementById('reportContent').textContent = 'Loading...';
+    try {
+      const fluctuations = await fetchFluctuation(base);
+      lastBase = base;
+      lastFluctuations = fluctuations;
+      renderHeatmap(base, fluctuations);
+      document.getElementById('reportContent').textContent =
+        `Showing 24h currency strength relative to ${base}. Click a cell for details.`;
+    } catch (err) {
+      document.getElementById('reportContent').textContent =
+        'Could not load heatmap data. Check your API key and try again.';
     }
+  }
 
-    // Step 2, 4 & 5: Reverse Engineer Logic, Loop, and Parse
-    async function updateHeatmap() {
-        const base = document.getElementById('baseCurrency').value;
-        const reportContent = document.getElementById('reportContent');
-        const actionArea = document.getElementById('action-area');
-        
-        reportContent.innerHTML = "<em>Loading live exchange rates (Step 2)...</em>";
-        actionArea.innerHTML = "";
-
-        try {
-            const res = await fetch(`https://api.currencyfreaks.com/v2.0/rates/latest?apikey=${API_KEY}`);
-            const data = await res.json();
-            const rates = data.rates;
-
-            // Step 5: Data Parsing (Normalization)
-            const baseToUsd = parseFloat(rates[base]);
-            currentHeatmapData = focusSymbols.map(symbol => {
-                const symbolToUsd = parseFloat(rates[symbol]);
-                // Strength = units of target currency 1 unit of base buys
-                const relativeRate = symbolToUsd / baseToUsd; 
-                return { 
-                    symbol: symbol, 
-                    value: relativeRate,
-                    timestamp: data.date 
-                };
-            });
-
-            renderD3Heatmap(currentHeatmapData, base);
-            generateReport(currentHeatmapData, base);
-            addExportButton(base);
-
-        } catch (error) {
-            reportContent.innerHTML = "<span style='color:#e74c3c;'>API Error: Please check your key or connectivity.</span>";
-        }
-    }
-
-    // D3.js Visualization Engine
-    function renderD3Heatmap(data, base) {
-        d3.select("#heatmap").html("");
-        
-        const margin = {top: 20, right: 10, bottom: 40, left: 10},
-              width = 800 - margin.left - margin.right,
-              height = 200 - margin.top - margin.bottom;
-
-        const svg = d3.select("#heatmap")
-            .append("svg")
-            .attr("width", width + margin.left + margin.right)
-            .attr("height", height + margin.top + margin.bottom)
-            .append("g")
-            .attr("transform", `translate(${margin.left},${margin.top})`);
-
-        const x = d3.scaleBand().range([0, width]).domain(focusSymbols).padding(0.08);
-
-        // Color Mapping: Red (Base is weak), Green (Base is strong)
-        const colorScale = d3.scaleLinear()
-            .domain([d3.min(data, d => d.value), 1, d3.max(data, d => d.value)])
-            .range(["#e74c3c", "#333333", "#2ecc71"]);
-
-        svg.selectAll("rect")
-            .data(data)
-            .enter()
-            .append("rect")
-            .attr("x", d => x(d.symbol))
-            .attr("y", 0)
-            .attr("width", x.bandwidth())
-            .attr("height", height)
-            .style("fill", d => d.symbol === base ? "#111" : colorScale(d.value))
-            .on("mouseover", (event, d) => {
-                d3.select("#tooltip").style("opacity", 1)
-                  .html(`<strong>Pair: ${base}/${d.symbol}</strong><br>Rate: ${d.value.toFixed(4)}`)
-                  .style("left", (event.pageX + 15) + "px")
-                  .style("top", (event.pageY - 40) + "px");
-            })
-            .on("mousemove", (event) => {
-                d3.select("#tooltip")
-                  .style("left", (event.pageX + 15) + "px")
-                  .style("top", (event.pageY - 40) + "px");
-            })
-            .on("mouseout", () => d3.select("#tooltip").style("opacity", 0));
-
-        svg.selectAll(".label")
-            .data(data)
-            .enter()
-            .append("text")
-            .attr("x", d => x(d.symbol) + x.bandwidth()/2)
-            .attr("y", height/2 + 6)
-            .attr("text-anchor", "middle")
-            .style("fill", "#fff")
-            .style("font-weight", "bold")
-            .style("pointer-events", "none")
-            .text(d => d.symbol);
-
-        // X Axis
-        svg.append("g")
-            .attr("transform", `translate(0, ${height})`)
-            .call(d3.axisBottom(x).tickSize(0).tickPadding(10))
-            .select(".domain").remove();
-    }
-
-    function generateReport(data, base) {
-        const sorted = [...data].sort((a, b) => b.value - a.value);
-        const weakest = sorted[0].symbol; 
-        const strongest = sorted[sorted.length - 1].symbol;
-
-        document.getElementById('reportContent').innerHTML = 
-            `Analyzing market context for 1 <b>${base}</b>. <br><br>
-            The heatmap indicates that <b>${base}</b> currently has the highest relative purchasing power against <b>${weakest}</b> (Green Zone). 
-            Conversely, the <b>${strongest}</b> is showing significant market strength, making it the most expensive quote currency for your selected base (Red Zone).`;
-    }
-
-    // Step 6: Output to CSV
-    function addExportButton(base) {
-        const area = document.getElementById('action-area');
-        const btn = document.createElement('button');
-        btn.className = 'btn-csv';
-        btn.innerHTML = '💾 Export Strength Data (CSV)';
-        btn.onclick = () => {
-            let csv = "Base,Target,ExchangeRate,RelativePerformance\n";
-            currentHeatmapData.forEach(d => {
-                const perf = d.value > 1 ? "Stronger" : "Weaker";
-                csv += `${base},${d.symbol},${d.value},${perf}\n`;
-            });
-
-            const blob = new Blob([csv], { type: 'text/csv' });
-            const url = window.URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.setAttribute('hidden', '');
-            a.setAttribute('href', url);
-            a.setAttribute('download', `forex_analysis_${base}.csv`);
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-        };
-        area.appendChild(btn);
-    }
-
-    // Start
-    initApp();
+  populateBaseSelector();
+  updateHeatmap();
 </script>
-
 </body>
 </html>
